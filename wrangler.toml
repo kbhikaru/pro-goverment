@@ -1,0 +1,25 @@
+name = "gov-watch"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# 6:17 JST に収集だけ、7:17 JST に収集＋メール送信（UTC表記）
+[triggers]
+crons = ["17 21 * * *", "17 22 * * *"]
+
+[vars]
+MAIL_FROM = "noreply@mail.kikkake.group"
+MAIL_TO = "kb.hikaru@kikkake.group"
+EMAIL_CRON = "17 22 * * *"
+
+[[kv_namespaces]]
+binding = "STATE"
+id = "505c5d6c7ef5412aba19a52819cc6466"
+
+[[send_email]]
+name = "EMAIL"
+allowed_destination_addresses = ["kb.hikaru@kikkake.group"]
+
+[observability]
+enabled = true
+
+# 手動実行用のトークンは secret（wrangler secret put RUN_TOKEN）
