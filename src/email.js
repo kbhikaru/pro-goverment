@@ -71,17 +71,32 @@ function subsidyCard(s) {
   return `<div style="border:1px solid #ddd;border-radius:8px;padding:10px 12px;margin:0 0 10px;">${lines.join('')}</div>`;
 }
 
+const SHITEI_STATUS = { open: ['募集中', '#0b7a3e'], unknown: ['時期要確認', '#a06a00'] };
+
+function shiteiCard(r, siteUrl) {
+  const [label, color] = SHITEI_STATUS[r.status] || ['', '#555'];
+  const lines = [];
+  const fit = r.fit ? r.fit.split('、').map((x) => badge(x, '#7a5200')).join('') : '';
+  lines.push(`<div style="margin:0 0 6px;">${label ? badge(label, color) : ''}${badge(r.category || 'その他', '#555')}${fit}</div>`);
+  lines.push(`<div style="font-size:15px;font-weight:bold;margin:0 0 4px;"><a href="${h(r.url)}" style="color:#1a4fd6;">${h(r.title)}</a></div>`);
+  const dates = [r.deadline ? `締切 ${fmtJst(`${r.deadline}T00:00:00+09:00`)}` : '締切は原文で確認', r.briefing ? `説明会 ${fmtJst(`${r.briefing}T00:00:00+09:00`)}` : ''].filter(Boolean).join('／');
+  lines.push(`<div style="font-size:13px;color:#333;">${h(r.pref_name)} ${h(r.muni_name)}／${h(dates)}</div>`);
+  if (r.summary) lines.push(`<div style="font-size:12px;color:#555;margin-top:2px;">${h(r.summary.slice(0, 120))}</div>`);
+  if (siteUrl) lines.push(`<div style="font-size:12px;margin-top:4px;"><a href="${h(siteUrl)}/app/r/${r.id}">サイトで詳細を見る</a></div>`);
+  return `<div style="border:1px solid #ddd;border-radius:8px;padding:10px 12px;margin:0 0 10px;">${lines.join('')}</div>`;
+}
+
 function count(list, g) {
   return list.filter((x) => x.grade === g).length;
 }
 
-export function buildDigest({ proposals, subsidies, stats, date }) {
+export function buildDigest({ proposals, subsidies, shitei = [], stats, date, siteUrl = '' }) {
   const P = sortProposals(proposals);
   const S = sortSubsidies(subsidies);
   const noQual = P.filter((p) => p.qual === 'none' || p.qual === 'unknown');
   const needQual = P.filter((p) => !(p.qual === 'none' || p.qual === 'unknown'));
 
-  const subject = `【案件ウォッチ】${date} プロポーザル A${count(P, 'A')}/B${count(P, 'B')}・補助金 A${count(S, 'A')}/B${count(S, 'B')}`;
+  const subject = `【案件ウォッチ】${date} プロポーザル A${count(P, 'A')}/B${count(P, 'B')}・補助金 A${count(S, 'A')}/B${count(S, 'B')}${shitei.length ? `・指定管理 ${shitei.length}` : ''}`;
 
   const section = (title, note, body) =>
     `<h2 style="font-size:16px;border-left:4px solid #1a4fd6;padding-left:8px;margin:22px 0 6px;">${h(title)}</h2>` +
@@ -93,10 +108,11 @@ export function buildDigest({ proposals, subsidies, stats, date }) {
 <div style="font-size:13px;color:#555;margin-top:4px;">A＝すぐ検討／B＝条件次第。C判定は省略しています。判定はキーワードと公告文の記載からの自動推定なので、応募前に必ず原文を確認してください。</div>
 ${section('① 入札資格なしで出せそうなプロポーザル', '「資格不要」と明記、または資格要件の記載が見つからないもの', noQual.map(proposalCard).join(''))}
 ${section('② 補助金・助成金（募集中）', 'Jグランツ掲載分。対象地域・業種で応募できないものは除外済み', S.map(subsidyCard).join(''))}
-${section('③ 入札参加資格の登録が必要なプロポーザル', '資格を取れば狙える案件。登録の検討材料に', needQual.map(proposalCard).join(''))}
+${section('③ 指定管理者の募集（自治体サイト巡回）', '新しく見つけた募集ページ。締切・説明会は本文からの自動読み取りなので原文で確認を', shitei.map((r) => shiteiCard(r, siteUrl)).join(''))}
+${section('④ 入札参加資格の登録が必要なプロポーザル', '資格を取れば狙える案件。登録の検討材料に', needQual.map(proposalCard).join(''))}
 <div style="font-size:11px;color:#888;margin-top:24px;border-top:1px solid #eee;padding-top:8px;">
 今回の取得: 公告 ${stats.kkjFetched}件（新着 ${stats.kkjNew}件）・補助金 ${stats.jgListed}件（新規判定 ${stats.jgScored}件、判定待ち ${stats.jgQueue}件）<br>
-出典: 官公需情報ポータルサイト（中小企業庁）検索API／Jグランツ（デジタル庁）公開API<br>
+出典: 官公需情報ポータルサイト（中小企業庁）検索API／Jグランツ（デジタル庁）公開API／各自治体ウェブサイト${siteUrl ? `<br>一覧サイト: <a href="${h(siteUrl)}/app">${h(siteUrl)}/app</a>` : ''}<br>
 gov-watch（Cloudflare Workers）から自動送信
 </div></body></html>`;
 
@@ -109,9 +125,12 @@ gov-watch（Cloudflare Workers）から自動送信
     '■ 補助金・助成金',
     ...S.map((s) => `[${s.grade}] ${s.title}（締切 ${fmtJst(s.end)}）${s.url}`),
     '',
+    '■ 指定管理者の募集',
+    ...shitei.map((r) => `${r.pref_name}${r.muni_name} ${r.title}（締切 ${r.deadline || '要確認'}）${r.url}`),
+    '',
     '■ 入札参加資格が必要なプロポーザル',
     ...needQual.map((p) => `[${p.grade}] ${p.title}（${p.org}）${p.url}`),
   ].join('\n');
 
-  return { subject, html, text, total: P.length + S.length };
+  return { subject, html, text, total: P.length + S.length + shitei.length };
 }

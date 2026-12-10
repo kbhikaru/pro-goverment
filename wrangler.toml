@@ -3,17 +3,26 @@ main = "src/index.js"
 compatibility_date = "2026-12-01"
 
 # 6:17 JST に収集だけ、7:17 JST に収集＋メール送信（UTC表記）
+# 10分ごとに指定管理の自治体サイト巡回
 [triggers]
-crons = ["17 21 * * *", "17 22 * * *"]
+crons = ["17 21 * * *", "17 22 * * *", "*/10 * * * *"]
 
 [vars]
 MAIL_FROM = "noreply@mail.kikkake.group"
 MAIL_TO = "kb.hikaru@kikkake.group"
 EMAIL_CRON = "17 22 * * *"
+CRAWL_CRON = "*/10 * * * *"
+CRAWL_BUDGET = "40"
+SITE_URL = "https://gov-watch.kb-hikaru.workers.dev"
 
 [[kv_namespaces]]
 binding = "STATE"
 id = "505c5d6c7ef5412aba19a52819cc6466"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gov-watch"
+database_id = "a99c0146-1c2f-4af8-adaf-6d5dafd68f6e"
 
 [[send_email]]
 name = "EMAIL"
@@ -23,3 +32,4 @@ allowed_destination_addresses = ["kb.hikaru@kikkake.group"]
 enabled = true
 
 # 手動実行用のトークンは secret（wrangler secret put RUN_TOKEN）
+# 閲覧サイトのパスワードは secret（wrangler secret put UI_PASSWORD）

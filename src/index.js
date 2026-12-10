@@ -4,6 +4,9 @@ import { fetchKkj, scoreKkj, dedupeKkj } from './kkj.js';
 import { listSubsidies, getSubsidy, prefilterListItem, scoreSubsidy, JG_KEYWORDS, JG_AREAS } from './jgrants.js';
 import { buildDigest } from './email.js';
 import { jstDate } from './util.js';
+import { crawl, pendingRecruitments, markNotified, inspectRecruitment } from './shitei/crawl.js';
+import { ensureSchema } from './shitei/db.js';
+import { handleWeb } from './web.js';
 
 const KV_KEYS = {
   kkjSeen: 'state:kkj:seen',
@@ -122,7 +125,15 @@ export async function sendDigest(env, { stats, pending, now = Date.now(), force 
   const date = `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
   // 締切が過ぎた補助金は送らない
   pending.subsidies = pending.subsidies.filter((s) => !s.end || Date.parse(s.end) > now);
-  const digest = buildDigest({ proposals: pending.proposals, subsidies: pending.subsidies, stats, date });
+  let shitei = [];
+  if (env.DB) {
+    try {
+      shitei = await pendingRecruitments(env);
+    } catch (e) {
+      stats.errors.push(`指定管理: ${e.message}`);
+    }
+  }
+  const digest = buildDigest({ proposals: pending.proposals, subsidies: pending.subsidies, shitei, stats, date, siteUrl: env.SITE_URL || '' });
   const isMonday = d.getUTCDay() === 1;
   if (digest.total === 0 && !force && !isMonday) return { sent: false, reason: 'no items' };
 
@@ -136,6 +147,7 @@ export async function sendDigest(env, { stats, pending, now = Date.now(), force 
   });
   await env.STATE.put(KV_KEYS.last, digest.html);
   await env.STATE.put(KV_KEYS.pending, JSON.stringify({ proposals: [], subsidies: [] }));
+  if (env.DB) await markNotified(env, shitei.map((r) => r.id));
   return { sent: true, subject: digest.subject, total: digest.total };
 }
 
@@ -152,12 +164,18 @@ async function run(env, { email, force = false }) {
 export default {
   // cron: 6:17 JST は収集だけ、7:17 JST は収集＋メール送信
   async scheduled(event, env, ctx) {
+    if (event.cron === env.CRAWL_CRON) {
+      ctx.waitUntil(crawl(env).then((s) => console.log(JSON.stringify({ crawl: { ...s, checked: s.checked.length } }))));
+      return;
+    }
     const email = event.cron === env.EMAIL_CRON;
     ctx.waitUntil(run(env, { email }).then((s) => console.log(JSON.stringify(s))));
   },
 
   async fetch(request, env) {
     const url = new URL(request.url);
+    const web = await handleWeb(request, env);
+    if (web) return web;
     const authorized = env.RUN_TOKEN && url.searchParams.get('token') === env.RUN_TOKEN;
     if (!authorized) return new Response('gov-watch is running', { status: 200 });
 
@@ -166,6 +184,30 @@ export default {
       const force = url.searchParams.get('force') === '1';
       const summary = await run(env, { email, force });
       return Response.json(summary);
+    }
+    if (url.pathname === '/admin/stash' && request.method === 'POST') {
+      // デプロイ用: ビルド済みバンドルを一時的に KV に置く（反映は Cloudflare API から行う）
+      const body = await request.text();
+      await env.STATE.put('deploy:bundle', body, { expirationTtl: 3600 });
+      return Response.json({ stored: body.length });
+    }
+    if (url.pathname === '/shitei/crawl') {
+      // 手動で巡回を1回分動かす（muni=自治体名かコード で1自治体だけ探索）
+      const out = await crawl(env, { budget: Number(url.searchParams.get('budget') || env.CRAWL_BUDGET || 40), only: url.searchParams.get('muni') });
+      return Response.json(out);
+    }
+    if (url.pathname === '/shitei/inspect') {
+      // 抽出ルールの調整用: 登録済みの募集ページについて、日付を探した箇所だけを返す
+      const row = await env.DB.prepare('SELECT url FROM recruitments WHERE id = ?1').bind(Number(url.searchParams.get('id'))).first();
+      if (!row) return new Response('not found', { status: 404 });
+      return Response.json(await inspectRecruitment(row.url));
+    }
+    if (url.pathname === '/shitei/sql') {
+      // 動作確認用の読み取り専用クエリ
+      const q = url.searchParams.get('q') || '';
+      if (!/^\s*select\b/i.test(q)) return new Response('select only', { status: 400 });
+      await ensureSchema(env);
+      return Response.json((await env.DB.prepare(q).all()).results);
     }
     if (url.pathname === '/latest') {
       const html = await env.STATE.get(KV_KEYS.last);
