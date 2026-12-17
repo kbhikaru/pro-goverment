@@ -4,6 +4,7 @@ import { escapeHtml as h, fmtJst, jstDate } from './util.js';
 import { CATEGORIES, estimateNextRecruit } from './shitei/extract.js';
 import { PREFS } from './shitei/munis.js';
 import { ensureSchema } from './shitei/db.js';
+import { aiPageBody, AI_CSS } from './ai.js';
 
 const COOKIE = 'gw_session';
 const CAT_NAMES = [...CATEGORIES.map((c) => c[0]), 'その他'];
@@ -58,6 +59,7 @@ dl.kv{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;margin:0}dl.kv d
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px}
 .stat{background:#fff;border:1px solid #e1e4e8;border-radius:10px;padding:10px 12px}.stat .n{font-size:22px;font-weight:700}.stat .l{color:#59636e;font-size:12px}
 .pager{margin:12px 0;display:flex;gap:12px}
+${AI_CSS}
 @media(max-width:720px){.hide-sm{display:none}dl.kv{grid-template-columns:90px 1fr}}
 `;
 
@@ -65,6 +67,7 @@ function layout(title, active, body) {
   const nav = [
     ['/app', '募集速報', 'rec'],
     ['/app/facilities', '施設DB', 'fac'],
+    ['/app/ai', 'AI活用', 'ai'],
     ['/app/status', '巡回状況', 'st'],
     ['/app/latest', '最新の通知メール', 'mail'],
   ]
@@ -219,6 +222,7 @@ async function recruitDetail(id, env) {
 </dl></div>
 ${r.summary ? `<div class="card"><b>ページの要点（抜粋）</b><p>${h(r.summary)}</p></div>` : ''}
 ${att.length ? `<div class="card"><b>添付資料</b><ul>${att.map((a) => `<li><a href="${h(a.url)}" target="_blank" rel="noopener">${h(a.name || a.url)}</a></li>`).join('')}</ul></div>` : ''}
+<div class="card"><b>提案書づくりにAIを使う</b><div class="muted">この募集の施設名・自治体・期間を差し込んだプロンプト集を開きます。</div><a href="/app/ai?r=${r.id}">この募集用のAIプロンプトを見る →</a></div>
 ${related.length ? `<div class="card"><b>施設DBの登録内容</b><ul>${related.map((f) => `<li><a href="/app/f/${f.id}">${h(f.name)}</a>　現在の指定管理者: ${h(f.manager || '不明')}　指定期間: ${h(d(f.period_start))}～${h(d(f.period_end))}</li>`).join('')}</ul></div>` : ''}`,
   );
 }
@@ -394,6 +398,13 @@ export async function handleWeb(request, env) {
   if (p === '/app' || p === '/app/') return recruitList(url, env);
   if (p === '/app/facilities') return facilityList(url, env);
   if (p === '/app/status') return statusPage(env);
+  if (p === '/app/ai') {
+    const rid = Number(url.searchParams.get('r') || 0);
+    const r = rid
+      ? await env.DB.prepare(`SELECT r.*, m.name AS muni_name, m.pref_name FROM recruitments r JOIN municipalities m ON m.code = r.muni_code WHERE r.id = ?1`).bind(rid).first()
+      : null;
+    return layout(r ? `AIプロンプト：${r.title}` : '指定管理AI活用', 'ai', aiPageBody(r));
+  }
   if (p === '/app/latest') {
     const html = await env.STATE.get('digest:last');
     return new Response(html || 'まだ送信履歴がありません', { headers: { 'content-type': 'text/html; charset=utf-8' } });
